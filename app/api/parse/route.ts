@@ -3,7 +3,7 @@ import { HttpError, requireUser, route } from '@/lib/auth';
 
 // Forwards an upload to the local Docling service (parser/server.py). The browser never talks to
 // it directly; when it isn't running, GET reports unavailable and uploads fall back to lib/extract.
-export const maxDuration = 900;
+export const maxDuration = 300;
 
 const DOCLING_URL = process.env.DOCLING_URL || 'http://127.0.0.1:5001';
 const MAX_BYTES = 50 * 1024 * 1024;
@@ -31,7 +31,7 @@ export const POST = route(async (req: Request) => {
 
   let res: Response;
   try {
-    res = await fetch(`${DOCLING_URL}/convert`, { method: 'POST', body: upstream, signal: AbortSignal.timeout(850_000) });
+    res = await fetch(`${DOCLING_URL}/convert`, { method: 'POST', body: upstream, signal: AbortSignal.timeout(290_000) });
   } catch {
     throw new HttpError(503, 'The Docling parser is not running. Start it with `npm run parser`, or switch to the quick parser.');
   }

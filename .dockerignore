@@ -7,3 +7,4 @@ parser
 public/pdf.worker.min.mjs
 *.log
 .DS_Store
+tools
