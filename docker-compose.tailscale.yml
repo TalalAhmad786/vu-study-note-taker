@@ -1,0 +1,18 @@
+# Tailnet-only mode: no public ports, no bundled Caddy. Tailscale Serve provides HTTPS on the
+# machine's ts.net name and forwards to the app on localhost. Enable it from .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+#   APP_URL=https://<machine>.<tailnet>.ts.net
+# then once on the server:  sudo tailscale serve --bg 3000   (see DEPLOY.md).
+
+services:
+  caddy:
+    profiles: ["bundled-proxy"]   # not started in this mode
+
+  web:
+    # Loopback only: reachable from tailscale serve on this host, not from the internet.
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  parser:
+    # The base file asks for 6 CPUs; a 4-OCPU Ampere VM rejects that. Keep one core for the app.
+    cpus: "3"
