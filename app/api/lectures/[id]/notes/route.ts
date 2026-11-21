@@ -6,6 +6,7 @@ import { HttpError, requireLecture, requireUser, route } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase';
 import { ALERTS_REPAIR_SYSTEM, NOTES_SYSTEM } from '@/lib/prompts';
 import { splitNotesOutput } from '@/lib/notes-sections';
+import { repairDiagrams } from '@/lib/diagrams';
 import { CHEAP_MODEL, MODEL } from '@/lib/models';
 import { logUsage } from '@/lib/usage';
 import type { ExamAlert, Material } from '@/lib/types';
@@ -65,7 +66,9 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   let job = inFlight.get(key);
   const owner = !job;
   if (!job) {
-    job = generate(user_content).finally(() => inFlight.delete(key));
+    job = generate(user_content)
+      .then(async r => ({ ...r, markdown: await repairDiagrams(r.markdown, { userId: user.id, courseId: lecture.course_id, operation: 'notes' }) }))
+      .finally(() => inFlight.delete(key));
     inFlight.set(key, job);
   }
   const result = await job;
@@ -91,7 +94,7 @@ async function generate(userContent: string): Promise<Generated> {
   // Streaming avoids HTTP timeouts on long notes; adaptive thinking shares max_tokens, so leave headroom.
   const msg = await client.beta.messages.stream({
     model: MODEL,
-    max_tokens: 32000,
+    max_tokens: 64000,
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     system: [{ type: 'text', text: NOTES_SYSTEM, cache_control: { type: 'ephemeral' } }],
@@ -100,6 +103,11 @@ async function generate(userContent: string): Promise<Generated> {
 
   if (msg.stop_reason === 'refusal') {
     throw new HttpError(422, `Claude declined to write notes for this material${msg.stop_details?.explanation ? `: ${msg.stop_details.explanation}` : '.'}`);
+  }
+
+  // Notes cut off at the output limit would silently lose the end of the lecture; never save them.
+  if (msg.stop_reason === 'max_tokens') {
+    throw new HttpError(502, 'The notes for this lecture were longer than one answer allows and were cut off, so they were not saved.');
   }
 
   const text = msg.content.filter(b => b.type === 'text').map(b => b.text).join('');

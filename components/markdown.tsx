@@ -5,6 +5,7 @@ import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
+import { MermaidDiagram } from '@/components/mermaid-diagram';
 import { cn } from '@/lib/utils';
 
 export function slugify(text: string) {
@@ -39,6 +40,15 @@ export function Markdown({ children, courseId, className }: { children: string; 
     h1: heading('h1'),
     h2: heading('h2'),
     h3: heading('h3'),
+    // ```mermaid blocks become diagrams instead of code.
+    pre: ({ children: c, node }) => {
+      const code = node?.children[0];
+      const lang = code?.type === 'element' ? code.properties.className : undefined;
+      return Array.isArray(lang) && lang.includes('language-mermaid') ? <>{c}</> : <pre>{c}</pre>;
+    },
+    code: ({ className: cls, children: c }) => cls?.includes('language-mermaid')
+      ? <MermaidDiagram code={String(c).trim()} />
+      : <code className={cls}>{c}</code>,
     a: ({ href, children: c }) => {
       if (href?.endsWith('#cite')) {
         return (
@@ -54,7 +64,7 @@ export function Markdown({ children, courseId, className }: { children: string; 
   return (
     <div className={cn('prose prose-neutral max-w-none dark:prose-invert prose-headings:scroll-mt-20 prose-pre:bg-muted prose-pre:text-foreground', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[rehypeKatex]} components={components}>
-        {displayMath(courseId ? linkCitations(children, courseId) : children)}
+        {outsideCode(children, md => displayMath(courseId ? linkCitations(md, courseId) : md))}
       </ReactMarkdown>
     </div>
   );
@@ -64,4 +74,9 @@ export function Markdown({ children, courseId, className }: { children: string; 
 // "$$ ... $$" on one line, which would render inline. Split such lines into a proper block.
 function displayMath(md: string) {
   return md.replace(/^([ \t]*)\$\$(.+?)\$\$[ \t]*$/gm, (_, indent, tex) => `${indent}$$\n${indent}${tex.trim()}\n${indent}$$`);
+}
+
+// Citation links and display-math fixes must not touch fenced code: they would corrupt diagrams.
+function outsideCode(md: string, fn: (text: string) => string) {
+  return md.split(/(^```[\s\S]*?^```[ \t]*$)/m).map((part, i) => (i % 2 ? part : fn(part))).join('');
 }

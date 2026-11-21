@@ -4,7 +4,7 @@ import { costUsd } from '@/lib/tokens';
 export interface UsageEntry {
   userId: string;
   courseId?: string | null;
-  operation: 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed';
+  operation: 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed' | 'topics';
   model: string;
   input?: number;        // uncached input tokens
   output?: number;

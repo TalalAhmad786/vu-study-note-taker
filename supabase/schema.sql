@@ -87,7 +87,7 @@ create table if not exists usage_log (
   id                 uuid primary key default gen_random_uuid(),
   user_id            uuid not null references auth.users(id) on delete cascade,
   course_id          uuid references courses(id) on delete set null,
-  operation          text not null,     -- 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed'
+  operation          text not null,     -- 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed' | 'topics'
   model              text not null,
   input_tokens       int not null default 0,
   output_tokens      int not null default 0,
@@ -97,6 +97,65 @@ create table if not exists usage_log (
   created_at         timestamptz default now()
 );
 create index if not exists usage_user_idx on usage_log (user_id, created_at desc);
+
+-- ───────────────────────── exam prep ─────────────────────────
+-- An exam is a lecture range + date. Topics and the question bank are built once per lecture from
+-- its latest notes (notes_id records which version), so every exam that covers the lecture reuses them.
+
+create table if not exists exams (
+  id           uuid primary key default gen_random_uuid(),
+  course_id    uuid not null references courses(id) on delete cascade,
+  kind         text not null check (kind in ('midterm', 'final', 'custom')),
+  title        text not null,
+  lecture_from int  not null,
+  lecture_to   int  not null,
+  exam_date    date,
+  created_at   timestamptz default now()
+);
+create index if not exists exams_course_idx on exams (course_id);
+
+create table if not exists topics (
+  id          uuid primary key default gen_random_uuid(),
+  course_id   uuid not null references courses(id) on delete cascade,
+  lecture_id  uuid not null references lectures(id) on delete cascade,
+  notes_id    uuid not null references notes(id) on delete cascade,
+  position    int  not null,
+  title       text not null,
+  importance  int  not null check (importance between 1 and 3),  -- 3 = must know
+  reason      text,                     -- why it matters for the exam
+  markdown    text not null,            -- exam notes for this topic
+  created_at  timestamptz default now()
+);
+create index if not exists topics_lecture_idx on topics (lecture_id, position);
+create index if not exists topics_course_idx on topics (course_id);
+
+create table if not exists bank_questions (
+  id          uuid primary key default gen_random_uuid(),
+  course_id   uuid not null references courses(id) on delete cascade,
+  lecture_id  uuid not null references lectures(id) on delete cascade,
+  topic_id    uuid not null references topics(id) on delete cascade,
+  type        text not null check (type in ('mcq', 'short', 'long')),
+  marks       int  not null,
+  prompt      text not null,
+  options     jsonb,                    -- 4 strings for an MCQ
+  answer      text not null,            -- the correct option, or a model answer
+  explanation text not null,
+  created_at  timestamptz default now()
+);
+create index if not exists bank_topic_idx on bank_questions (topic_id);
+create index if not exists bank_course_idx on bank_questions (course_id);
+
+create table if not exists attempts (
+  id          uuid primary key default gen_random_uuid(),
+  course_id   uuid not null references courses(id) on delete cascade,
+  question_id uuid not null references bank_questions(id) on delete cascade,
+  topic_id    uuid not null references topics(id) on delete cascade,
+  correct     boolean not null,
+  score       int,                      -- written answers: 1-5
+  answer      text,
+  created_at  timestamptz default now()
+);
+create index if not exists attempts_topic_idx on attempts (topic_id, created_at desc);
 
 -- ───────────────────────── retrieval ─────────────────────────
 -- Hybrid search: vector similarity fused with Postgres full-text via reciprocal-rank fusion.
@@ -161,6 +220,10 @@ alter table chunks        enable row level security;
 alter table notes         enable row level security;
 alter table chat_messages enable row level security;
 alter table usage_log     enable row level security;
+alter table exams          enable row level security;
+alter table topics         enable row level security;
+alter table bank_questions enable row level security;
+alter table attempts       enable row level security;
 
 drop policy if exists courses_owner on courses;
 create policy courses_owner on courses
@@ -198,3 +261,14 @@ create policy chat_owner on chat_messages
 drop policy if exists usage_owner on usage_log;
 create policy usage_owner on usage_log
   for all using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+do $$
+declare t text;
+begin
+  foreach t in array array['exams', 'topics', 'bank_questions', 'attempts'] loop
+    execute format('drop policy if exists %1$s_owner on %1$s', t);
+    execute format('create policy %1$s_owner on %1$s for all
+      using (exists (select 1 from courses c where c.id = course_id and c.user_id = auth.uid()))
+      with check (exists (select 1 from courses c where c.id = course_id and c.user_id = auth.uid()))', t);
+  end loop;
+end $$;

@@ -60,3 +60,51 @@ export interface QuizQuestion {
 }
 
 export type LectureStatus = 'empty' | 'material' | 'transcript' | 'notes';
+
+export type ExamKind = 'midterm' | 'final' | 'custom';
+
+export interface Exam {
+  id: string;
+  course_id: string;
+  kind: ExamKind;
+  title: string;
+  lecture_from: number;
+  lecture_to: number;
+  exam_date: string | null;
+  created_at: string;
+}
+
+export interface Topic {
+  id: string;
+  lecture_id: string;
+  lecture: number;
+  position: number;
+  title: string;
+  importance: 1 | 2 | 3;
+  reason: string | null;
+  markdown: string;
+}
+
+export interface BankQuestion {
+  id: string;
+  topic_id: string;
+  lecture: number;
+  type: 'mcq' | 'short' | 'long';
+  marks: number;
+  prompt: string;
+  options: string[] | null;
+  answer: string;
+  explanation: string;
+}
+
+// One row per lecture in an exam's range: what material it has and how far exam prep has got.
+export interface CoverageRow {
+  lecture: number;
+  lectureId: string | null;
+  title: string | null;
+  transcript: boolean;
+  handout: boolean;
+  notesId: string | null;      // latest notes version
+  topicsReady: boolean;        // topics built from that version
+  questions: number;
+}

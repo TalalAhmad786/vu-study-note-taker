@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { HttpError, requireCourse, requireUser, route } from '@/lib/auth';
 import { latestNotesInRange, pastPaperBlock, pastPapers } from '@/lib/course-notes';
 import { chunkText } from '@/lib/chunk';
+import { repairDiagrams } from '@/lib/diagrams';
 import { EMBED_MODEL, embedMany } from '@/lib/embed';
 import { PAST_PAPER_RULE, REVISION_SYSTEM } from '@/lib/prompts';
 import { MODEL } from '@/lib/models';
@@ -33,7 +34,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     `<lecture number="${n.number}">\n${n.markdown}\n<exam_alerts>${JSON.stringify(n.examAlerts)}</exam_alerts>\n</lecture>`).join('\n\n');
 
   const range = from === to ? `Lecture ${from}` : `Lectures ${from}–${to}`;
-  const { text, usage } = await generateText({
+  const { text: raw, usage } = await generateText({
     model: anthropic(MODEL),
     instructions: (papers.length ? `${REVISION_SYSTEM}\n\n${PAST_PAPER_RULE}` : REVISION_SYSTEM)
       .replace('{range}', range),
@@ -42,6 +43,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     providerOptions: { anthropic: { effort: 'medium' } },
   });
   await logUsage({ userId: user.id, courseId, operation: 'revision', model: MODEL, ...fromAiSdkUsage(usage) });
+  const text = await repairDiagrams(raw, { userId: user.id, courseId, operation: 'revision' });
 
   // Store as course-wide "notes" material so the sheet is also searchable in Q&A.
   const title = from === to ? `Revision: L${from}` : `Revision: L${from}–L${to}`;
