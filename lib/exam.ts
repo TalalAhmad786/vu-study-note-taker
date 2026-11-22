@@ -7,7 +7,7 @@ export async function courseExams(courseId: string) {
 }
 
 // PostgREST returns at most 1000 rows per request; a final exam's question bank can be larger.
-async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>) {
+export async function allRows<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: unknown }>) {
   const rows: T[] = [];
   for (let from = 0; ; from += 1000) {
     const { data, error } = await page(from, from + 999);

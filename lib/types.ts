@@ -108,3 +108,47 @@ export interface CoverageRow {
   topicsReady: boolean;        // topics built from that version
   questions: number;
 }
+
+export type RequirementKind = 'content' | 'format' | 'submission';
+
+export interface Requirement {
+  text: string;
+  kind: RequirementKind;
+}
+
+export interface AssignmentFile {
+  media_type: string;   // application/pdf or image/*
+  data: string;         // base64
+}
+
+export interface CopiedPassage {
+  text: string;         // the solution's words
+  source: string;       // which course material they match
+}
+
+export interface AssignmentCheck {
+  unmet: { requirement: number; problem: string }[];   // 1-based requirement numbers
+  mistakes: string[];
+  copied: CopiedPassage[];
+  placeholders: string[];
+  checkedAt: string;
+}
+
+export interface Assignment {
+  id: string;
+  course_id: string;
+  title: string;
+  file_name: string | null;
+  instructions: string;
+  lecture_from: number | null;
+  lecture_to: number | null;
+  student_name: string | null;
+  student_id: string | null;
+  requirements: Requirement[];
+  notes: string | null;
+  markdown: string | null;
+  check_result: AssignmentCheck | null;
+  model: string | null;
+  created_at: string;
+  updated_at: string;
+}

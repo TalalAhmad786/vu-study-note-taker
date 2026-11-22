@@ -40,6 +40,7 @@ async function CoursePageBody({ params }: { params: Promise<{ id: string }> }) {
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href={`/courses/${id}/exams`} className={buttonVariants()}>Exam prep</Link>
+            <Link href={`/courses/${id}/assignments`} className={buttonVariants({ variant: 'outline' })}>Assignments</Link>
             <Link href={`/courses/${id}/quiz`} className={buttonVariants({ variant: 'outline' })}>Quiz</Link>
             <Link href={`/courses/${id}/revision`} className={buttonVariants({ variant: 'outline' })}>Revision sheet</Link>
             <AddLectureDialog courseId={id} nextNumber={Math.min(lastUsed + 1, 200)} />

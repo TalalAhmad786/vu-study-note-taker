@@ -87,7 +87,7 @@ create table if not exists usage_log (
   id                 uuid primary key default gen_random_uuid(),
   user_id            uuid not null references auth.users(id) on delete cascade,
   course_id          uuid references courses(id) on delete set null,
-  operation          text not null,     -- 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed' | 'topics'
+  operation          text not null,     -- 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed' | 'topics' | 'assignment'
   model              text not null,
   input_tokens       int not null default 0,
   output_tokens      int not null default 0,
@@ -258,6 +258,33 @@ create policy chat_owner on chat_messages
   for all using (exists (select 1 from courses c where c.id = course_id and c.user_id = auth.uid()))
   with check (exists (select 1 from courses c where c.id = course_id and c.user_id = auth.uid()));
 
+-- ───────────────────────── assignments ─────────────────────────
+-- An uploaded assignment and the solution written for it. `files` keeps the original PDF (or the
+-- images inside a Word file) so Claude sees figures and tables, not only the extracted text.
+
+create table if not exists assignments (
+  id            uuid primary key default gen_random_uuid(),
+  course_id     uuid not null references courses(id) on delete cascade,
+  title         text not null,
+  file_name     text,
+  instructions  text not null,
+  files         jsonb not null default '[]',   -- [{media_type, data(base64)}]
+  lecture_from  int,
+  lecture_to    int,
+  student_name  text,
+  student_id    text,
+  requirements  jsonb not null default '[]',   -- [{text, kind: 'content'|'format'|'submission'}]
+  notes         text,                          -- what Claude found unclear or impossible in a Word file
+  markdown      text,
+  check_result  jsonb,                         -- {met: [...], unmet: [...], copied: [...]}
+  model         text,
+  created_at    timestamptz default now(),
+  updated_at    timestamptz default now()
+);
+alter table assignments add column if not exists notes text;
+create index if not exists assignments_course_idx on assignments (course_id);
+alter table assignments enable row level security;
+
 drop policy if exists usage_owner on usage_log;
 create policy usage_owner on usage_log
   for all using (user_id = auth.uid()) with check (user_id = auth.uid());
@@ -265,7 +292,7 @@ create policy usage_owner on usage_log
 do $$
 declare t text;
 begin
-  foreach t in array array['exams', 'topics', 'bank_questions', 'attempts'] loop
+  foreach t in array array['exams', 'topics', 'bank_questions', 'attempts', 'assignments'] loop
     execute format('drop policy if exists %1$s_owner on %1$s', t);
     execute format('create policy %1$s_owner on %1$s for all
       using (exists (select 1 from courses c where c.id = course_id and c.user_id = auth.uid()))
