@@ -3,24 +3,28 @@
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { isWeak, pickPractice, type Mastery } from '@/lib/exam-pick';
+import { isWeak, pickPractice, unseenCount, type Mastery, type Seen } from '@/lib/exam-pick';
 import type { BankQuestion, Topic } from '@/lib/types';
 import type { Attempt } from './exam-workspace';
 import { Explanation, gradeWritten, Options, QuestionHeader, QuestionPrompt, WrittenAnswer } from './question-parts';
 
-type Focus = 'need' | 'weak' | 'must' | 'all';
+type Focus = 'need' | 'weak' | 'must' | 'all' | 'lecture';
 type Kind = 'mixed' | 'mcq' | 'written';
 interface Result { answer: string; correct: boolean; score?: number; feedback?: string }
 
 const selectCls = 'h-8 rounded-lg border border-input bg-transparent px-2 text-sm';
 
 // Practice from the stored question bank (no generation cost): topics that need work come first,
-// every answer is saved and updates mastery straight away.
-export function PracticePanel({ courseId, topics, questions, mastery, record, topic, clearTopic }: {
-  courseId: string; topics: Topic[]; questions: BankQuestion[]; mastery: Mastery;
-  record: (a: Attempt[]) => Promise<void>; topic: Topic | null; clearTopic: () => void;
+// questions not seen before come before any repeat, and every answer updates mastery straight away.
+export function PracticePanel({ courseId, topics, questions, mastery, seen, record, lectureTitles, topic, clearTopic, presetLecture }: {
+  courseId: string; topics: Topic[]; questions: BankQuestion[]; mastery: Mastery; seen: Seen;
+  record: (a: Attempt[]) => Promise<void>; lectureTitles: Record<number, string | null>;
+  topic: Topic | null; clearTopic: () => void; presetLecture: number | null;
 }) {
-  const [focus, setFocus] = useState<Focus>('need');
+  const lectures = [...new Set(topics.map(t => t.lecture))].sort((a, b) => a - b);
+  // "Practise this lecture" on the Study tab remounts this panel with that lecture chosen.
+  const [focus, setFocus] = useState<Focus>(presetLecture === null ? 'need' : 'lecture');
+  const [lecture, setLecture] = useState(presetLecture ?? lectures[0] ?? 1);
   const [kind, setKind] = useState<Kind>('mixed');
   const [count, setCount] = useState('20');
   const [session, setSession] = useState<BankQuestion[]>([]);
@@ -32,6 +36,7 @@ export function PracticePanel({ courseId, topics, questions, mastery, record, to
 
   const titles = new Map(topics.map(t => [t.id, t.title]));
   const inScope = (t: Topic) => topic ? t.id === topic.id
+    : focus === 'lecture' ? t.lecture === lecture
     : focus === 'weak' ? isWeak(t, mastery) || !mastery[t.id] : focus === 'must' ? t.importance === 3 : true;
   const scopeTopics = topics.filter(inScope);
   const pool = questions.filter(q => scopeTopics.some(t => t.id === q.topic_id)
@@ -39,7 +44,7 @@ export function PracticePanel({ courseId, topics, questions, mastery, record, to
 
   function start() {
     const n = count === 'all' ? pool.length : Number(count);
-    setSession(pickPractice(pool, scopeTopics, mastery, n));
+    setSession(pickPractice(pool, scopeTopics, mastery, n, seen));
     setResults({});
     setIndex(0);
     setDraft('');
@@ -100,7 +105,13 @@ export function PracticePanel({ courseId, topics, questions, mastery, record, to
                 <option value="weak">Weak and unpractised topics</option>
                 <option value="must">Must-know topics</option>
                 <option value="all">Whole syllabus, in turn</option>
+                <option value="lecture">One lecture</option>
               </select>
+              {focus === 'lecture' && (
+                <select aria-label="Lecture" value={lecture} onChange={e => setLecture(Number(e.target.value))} className={`${selectCls} max-w-64`}>
+                  {lectures.map(n => <option key={n} value={n}>Lecture {n}{lectureTitles[n] ? `: ${lectureTitles[n]}` : ''}</option>)}
+                </select>
+              )}
             </label>
           )}
           <div className="flex flex-wrap gap-4 text-sm">
@@ -120,7 +131,9 @@ export function PracticePanel({ courseId, topics, questions, mastery, record, to
               </select>
             </label>
           </div>
-          <p className="text-xs text-muted-foreground">{pool.length} questions available from {scopeTopics.length} topics.</p>
+          <p className="text-xs text-muted-foreground">
+            {pool.length} questions from {scopeTopics.length} topics · {unseenCount(pool, seen)} you have not seen yet{unseenCount(pool, seen) === 0 && pool.length ? ' (repeats start with the ones you saw longest ago)' : ''}.
+          </p>
           <Button onClick={start} disabled={!pool.length}>{done ? 'Practise again' : 'Start practice'}</Button>
         </CardContent>
       </Card>

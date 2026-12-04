@@ -80,11 +80,14 @@ export async function examQuestions(coverage: CoverageRow[]): Promise<BankQuesti
 }
 
 // Mastery = share of a topic's last 5 attempts answered correctly; topics never practised are absent.
+// `seen` = when each question was last answered (ms), so new sessions can prefer questions not seen yet.
 export async function topicMastery(courseId: string, topicIds: Set<string>) {
-  const rows = await allRows<{ topic_id: string; correct: boolean }>((a, b) => supabaseAdmin().from('attempts')
-    .select('topic_id, correct').eq('course_id', courseId).order('created_at', { ascending: false }).range(a, b));
+  const rows = await allRows<{ topic_id: string; question_id: string; correct: boolean; created_at: string }>((a, b) => supabaseAdmin().from('attempts')
+    .select('topic_id, question_id, correct, created_at').eq('course_id', courseId).order('created_at', { ascending: false }).range(a, b));
   const recent = new Map<string, boolean[]>();
+  const seen: Record<string, number> = {};
   for (const r of rows) {
+    seen[r.question_id] ??= Date.parse(r.created_at);  // rows are newest first
     if (!topicIds.has(r.topic_id)) continue;
     const list = recent.get(r.topic_id) ?? [];
     if (list.length < 5) list.push(r.correct);
@@ -94,5 +97,5 @@ export async function topicMastery(courseId: string, topicIds: Set<string>) {
   for (const [id, list] of recent) {
     mastery[id] = { pct: Math.round((100 * list.filter(Boolean).length) / list.length), attempts: list.length };
   }
-  return mastery;
+  return { mastery, seen };
 }

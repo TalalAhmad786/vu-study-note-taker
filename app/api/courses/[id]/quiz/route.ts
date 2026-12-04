@@ -17,6 +17,8 @@ const Body = z.object({
   to: z.number().int().min(1),
   count: z.number().int().min(1).max(30).default(10),
   mix: z.enum(['mcq', 'short', 'mixed']).default('mixed'),
+  // Questions this student already had in earlier quizzes; the new quiz must not repeat them.
+  avoid: z.array(z.string().max(600)).max(150).default([]),
 });
 
 // Structured-output schemas can't carry array-length limits, so "exactly 4 options" is enforced after.
@@ -38,7 +40,7 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
   const user = await requireUser();
   const { id: courseId } = await params;
   await requireCourse(courseId, user.id);
-  const { from, to, count, mix } = Body.parse(await req.json());
+  const { from, to, count, mix, avoid } = Body.parse(await req.json());
   if (from > to) throw new HttpError(400, '"From" must not be after "to"');
 
   const notes = await latestNotesInRange(courseId, from, to);
@@ -57,7 +59,9 @@ export const POST = route(async (req: Request, { params }: Ctx) => {
     model: anthropic(CHEAP_MODEL),
     output: Output.object({ schema: QuizSchema }),
     instructions: papers.length ? `${QUIZ_SYSTEM}\n\n${PAST_PAPER_RULE}` : QUIZ_SYSTEM,
-    prompt: `Lectures ${from}-${to}. Count: ${count}. Mix: ${mix}.\n\n${material}\n\n${pastPaperBlock(papers)}`,
+    prompt: `Lectures ${from}-${to}. Count: ${count}. Mix: ${mix}.\n\n${material}\n\n${pastPaperBlock(papers)}${avoid.length
+      ? `\n\n<already_asked>\nThe student already had these questions in earlier quizzes. Do not repeat or reword any of them: test different facts, or the same topic from a different angle.\n${avoid.map(q => `- ${q}`).join('\n')}\n</already_asked>`
+      : ''}`,
     maxOutputTokens: 16000,
     providerOptions: { anthropic: { effort: 'low' } },
   });

@@ -24,7 +24,7 @@ async function ExamPageBody({ params }: { params: Promise<{ id: string; examId: 
     lectureTiles(id), examCoverage(id, exam.lecture_from, exam.lecture_to),
   ]);
   const [topics, questions] = await Promise.all([examTopics(coverage), examQuestions(coverage)]);
-  const mastery = await topicMastery(id, new Set(topics.map(t => t.id)));
+  const { mastery, seen } = await topicMastery(id, new Set(topics.map(t => t.id)));
   const days = daysUntil(exam.exam_date);
 
   return (
@@ -40,7 +40,7 @@ async function ExamPageBody({ params }: { params: Promise<{ id: string; examId: 
         </div>
         <ExamDialog courseId={id} max={max} lastUsed={lastUsed} exam={exam} trigger="Edit" />
       </div>
-      <ExamWorkspace courseId={id} exam={exam} coverage={coverage} topics={topics} questions={questions} initialMastery={mastery} />
+      <ExamWorkspace courseId={id} exam={exam} coverage={coverage} topics={topics} questions={questions} initialMastery={mastery} initialSeen={seen} />
     </main>
   );
 }

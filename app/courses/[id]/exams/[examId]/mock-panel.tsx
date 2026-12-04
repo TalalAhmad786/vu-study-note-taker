@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
-import { marksFor, pickPaper } from '@/lib/exam-pick';
+import { marksFor, pickPaper, unseenCount, type Seen } from '@/lib/exam-pick';
 import type { BankQuestion, Exam, Topic } from '@/lib/types';
 import type { Attempt } from './exam-workspace';
 import { Explanation, gradeWritten, Options, QuestionHeader, QuestionPrompt, TYPE_LABEL, WrittenAnswer } from './question-parts';
@@ -19,11 +19,16 @@ const DEFAULTS = {
 };
 const GRADE_PARALLEL = 4;
 
-// A timed paper in VU's shape. Answers are hidden until it is submitted (or time runs out), then
-// written answers are graded and every answer counts towards topic mastery.
-export function MockPanel({ courseId, exam, topics, questions, record }: {
-  courseId: string; exam: Exam; topics: Topic[]; questions: BankQuestion[]; record: (a: Attempt[]) => Promise<void>;
+// A timed paper in VU's shape, from the whole syllabus or a range of lectures. Questions not seen
+// before are drawn first, so each new paper is different. Answers are hidden until it is submitted
+// (or time runs out), then written answers are graded and every answer counts towards topic mastery.
+export function MockPanel({ courseId, exam, topics: allTopics, questions: allQuestions, seen, record }: {
+  courseId: string; exam: Exam; topics: Topic[]; questions: BankQuestion[]; seen: Seen; record: (a: Attempt[]) => Promise<void>;
 }) {
+  const lectures = [...new Set(allTopics.map(t => t.lecture))].sort((a, b) => a - b);
+  const [range, setRange] = useState({ from: lectures[0] ?? exam.lecture_from, to: lectures[lectures.length - 1] ?? exam.lecture_to });
+  const topics = allTopics.filter(t => t.lecture >= range.from && t.lecture <= range.to);
+  const questions = allQuestions.filter(q => q.lecture >= range.from && q.lecture <= range.to);
   const [setup, setSetup] = useState(DEFAULTS[exam.kind]);
   const [paper, setPaper] = useState<BankQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -52,7 +57,9 @@ export function MockPanel({ courseId, exam, topics, questions, record }: {
   }, [phase, endsAt]);
 
   function start() {
-    const p = pickPaper(questions, topics, setup);
+    const p = pickPaper(questions, topics, {
+      mcq: Math.min(setup.mcq, available.mcq), short: Math.min(setup.short, available.short), long: Math.min(setup.long, available.long),
+    }, seen);
     setPaper(p);
     setAnswers({});
     setGraded(null);
@@ -102,21 +109,36 @@ export function MockPanel({ courseId, exam, topics, questions, record }: {
 
   const left = Math.max(0, endsAt - now);
 
-  if (!questions.length) {
+  if (!allQuestions.length) {
     return <p className="py-12 text-center text-sm text-muted-foreground">No questions yet. Prepare the lectures first.</p>;
   }
 
   if (phase === 'setup') {
-    const total = setup.mcq + setup.short * 3 + setup.long * 5;
+    const total = Math.min(setup.mcq, available.mcq) + Math.min(setup.short, available.short) * 3 + Math.min(setup.long, available.long) * 5;
     return (
       <Card>
         <CardContent className="space-y-4 pt-2">
-          <p className="text-sm text-muted-foreground">A full paper drawn from the whole syllabus; must-know topics come up most. Answers are shown after you submit.</p>
+          <p className="text-sm text-muted-foreground">A paper drawn from the lectures you choose; must-know topics come up most, and questions you have not seen come first, so every paper is new. Answers are shown after you submit.</p>
+          <div className="flex flex-wrap items-end gap-3 text-sm">
+            {(['from', 'to'] as const).map(k => (
+              <label key={k} className="space-y-1">
+                <span className="block text-muted-foreground">{k === 'from' ? 'From lecture' : 'To lecture'}</span>
+                <select value={range[k]} className="h-8 rounded-lg border border-input bg-transparent px-2"
+                  onChange={e => {
+                    const v = Number(e.target.value);
+                    setRange(k === 'from' ? { from: v, to: Math.max(v, range.to) } : { from: Math.min(v, range.from), to: v });
+                  }}>
+                  {lectures.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            ))}
+            <Button size="sm" variant="ghost" onClick={() => setRange({ from: lectures[0], to: lectures[lectures.length - 1] })}>Whole syllabus</Button>
+          </div>
           <div className="flex flex-wrap gap-4">
             {(['mcq', 'short', 'long'] as const).map(t => (
               <label key={t} className="space-y-1 text-sm">
                 <span className="block text-muted-foreground">{TYPE_LABEL[t]}s (of {available[t]})</span>
-                <Input type="number" min={0} max={available[t]} value={setup[t]} className="w-24"
+                <Input type="number" min={0} max={available[t]} value={Math.min(setup[t], available[t])} className="w-24"
                   onChange={e => setSetup({ ...setup, [t]: Math.min(available[t], Math.max(0, Number(e.target.value))) })} />
               </label>
             ))}
@@ -126,8 +148,8 @@ export function MockPanel({ courseId, exam, topics, questions, record }: {
                 onChange={e => setSetup({ ...setup, minutes: Math.max(1, Number(e.target.value)) })} />
             </label>
           </div>
-          <p className="text-xs text-muted-foreground">About {total} marks.</p>
-          <Button onClick={start} disabled={!setup.mcq && !setup.short && !setup.long}>Start mock exam</Button>
+          <p className="text-xs text-muted-foreground">About {total} marks · {unseenCount(questions, seen)} of {questions.length} questions in lectures {range.from}–{range.to} not seen yet.</p>
+          <Button onClick={start} disabled={!questions.length || (!setup.mcq && !setup.short && !setup.long)}>Start mock exam</Button>
         </CardContent>
       </Card>
     );

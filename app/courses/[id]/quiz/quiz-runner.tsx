@@ -17,6 +17,16 @@ interface Result {
   feedback?: string;
 }
 
+// The last questions this browser was asked per course, sent with each new quiz so it doesn't repeat them.
+const ASKED_KEY = (courseId: string) => `vu-quiz-asked:${courseId}`;
+const ASKED_MAX = 150;
+function readAsked(courseId: string): string[] {
+  try { return JSON.parse(localStorage.getItem(ASKED_KEY(courseId)) ?? '[]'); } catch { return []; }
+}
+function saveAsked(courseId: string, prompts: string[]) {
+  try { localStorage.setItem(ASKED_KEY(courseId), JSON.stringify([...readAsked(courseId), ...prompts].slice(-ASKED_MAX))); } catch { /* best-effort */ }
+}
+
 export function QuizRunner({ courseId, max, defaultFrom, defaultTo }: { courseId: string; max: number; defaultFrom: number; defaultTo: number }) {
   const [range, setRange] = useState({ from: defaultFrom, to: defaultTo });
   const [count, setCount] = useState(10);
@@ -33,7 +43,7 @@ export function QuizRunner({ courseId, max, defaultFrom, defaultTo }: { courseId
     setError('');
     const res = await fetch(`/api/courses/${courseId}/quiz`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from: range.from, to: range.to, count, mix }),
+      body: JSON.stringify({ from: range.from, to: range.to, count, mix, avoid: readAsked(courseId).map(p => p.slice(0, 600)) }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -42,6 +52,7 @@ export function QuizRunner({ courseId, max, defaultFrom, defaultTo }: { courseId
       return;
     }
     setQuestions(data.questions);
+    saveAsked(courseId, data.questions.map((x: QuizQuestion) => x.prompt));
     setResults([]);
     setIndex(0);
     setDraft('');
