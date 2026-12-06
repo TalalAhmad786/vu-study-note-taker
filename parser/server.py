@@ -9,10 +9,13 @@ Run:  npm run parser          (first run downloads Docling's models, ~1–2 GB)
 
 import io
 import os
+import shutil
+import subprocess
+import tempfile
 import threading
 import time
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Response, UploadFile
 from docling.datamodel.accelerator_options import AcceleratorDevice, AcceleratorOptions
 from docling.datamodel.base_models import DocumentStream, InputFormat
 from docling.datamodel.pipeline_options import PdfPipelineOptions
@@ -49,7 +52,44 @@ def converter(formulas: bool) -> DocumentConverter:
 
 @app.get("/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "office": shutil.which("soffice") is not None}
+
+
+# Office files browsers can't read (PowerPoint 97-2003 .ppt/.pps, old Word .doc, and modern files
+# whose slides must be rendered as pictures for diagram reading) → PDF with LibreOffice.
+OFFICE = {".ppt", ".pps", ".pot", ".pptx", ".ppsx", ".potx", ".odp", ".doc", ".docx", ".odt", ".rtf"}
+_office_lock = threading.Lock()
+
+
+@app.post("/to-pdf")
+def to_pdf(file: UploadFile = File(...)):
+    name = file.filename or "upload"
+    ext = os.path.splitext(name)[1].lower()
+    if ext not in OFFICE:
+        raise HTTPException(415, f"Can't convert {ext or 'this file'} files to PDF.")
+    soffice = shutil.which("soffice")
+    if not soffice:
+        raise HTTPException(501, "LibreOffice is not installed in the parser service.")
+    data = file.file.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "File is larger than 50 MB.")
+    with tempfile.TemporaryDirectory() as tmp, _office_lock:
+        src = os.path.join(tmp, "input" + ext)
+        with open(src, "wb") as f:
+            f.write(data)
+        # A private profile per run: LibreOffice refuses to start when another instance holds the default one.
+        cmd = [soffice, f"-env:UserInstallation=file://{tmp}/profile", "--headless", "--norestore",
+               "--convert-to", "pdf", "--outdir", tmp, src]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=180, check=False)
+        except subprocess.TimeoutExpired:
+            raise HTTPException(504, "LibreOffice took too long to convert this file.")
+        out = os.path.join(tmp, "input.pdf")
+        if not os.path.exists(out):
+            raise HTTPException(422, "LibreOffice could not open this file. It may be damaged or password-protected.")
+        with open(out, "rb") as f:
+            pdf = f.read()
+    return Response(pdf, media_type="application/pdf")
 
 
 @app.post("/convert")

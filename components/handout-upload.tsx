@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { ACCEPT, extractFile } from '@/lib/extract';
 import { ParserSelect, useParserMode } from '@/components/parser-select';
+import { FigureToggle, useReadFigures } from '@/components/figure-toggle';
+import { addFigures, canReadFigures } from '@/lib/figures';
 import { splitByLecture, type HandoutPart } from '@/lib/handout';
 import { estimateTokens } from '@/lib/tokens';
 
@@ -20,6 +22,7 @@ export function HandoutUpload({ courseId }: { courseId: string }) {
   const [error, setError] = useState('');
   const [warnings, setWarnings] = useState<string[]>([]);
   const parser = useParserMode();
+  const figures = useReadFigures();
   const [busy, setBusy] = useState(false);
 
   const parts: HandoutPart[] = !text ? [] : kind === 'handout' && split ? splitByLecture(text) : [{ lecture: null, text }];
@@ -33,7 +36,15 @@ export function HandoutUpload({ courseId }: { courseId: string }) {
     if (!f) return;
     setBusy(true);
     try {
-      const { text: t, warnings: w } = await extractFile(f, setProgress, parser.mode);
+      const extracted = await extractFile(f, setProgress, parser.mode);
+      let t = extracted.text;
+      const w = [...extracted.warnings];
+      if (figures.on && canReadFigures(f.name)) {
+        const r = await addFigures(f, t, courseId, setProgress);
+        t = r.text;
+        w.push(...r.warnings);
+        if (r.pictures) w.push(`${r.figures} diagram(s) and image(s) found on ${r.pictures} page(s) and added to the text.`);
+      }
       if (t.replace(/\[(Page|Slide) \d+\]/g, '').trim().length < 50) {
         setError('No readable text found in this file. Paste the text instead.');
       }
@@ -88,6 +99,7 @@ export function HandoutUpload({ courseId }: { courseId: string }) {
           onChange={e => onFile(e.target.files?.[0] ?? null)}
           className="block min-w-0 flex-1 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-muted file:px-3 file:py-1.5 file:text-sm" />
         <ParserSelect {...parser} disabled={busy} />
+        <FigureToggle {...figures} disabled={busy} />
       </div>
       {text && (
         <div className="space-y-2 rounded-lg border p-3">

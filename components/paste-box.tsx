@@ -9,6 +9,8 @@ import { MATERIAL_KINDS, type MaterialKind } from '@/lib/types';
 import { estimateTokens } from '@/lib/tokens';
 import { ACCEPT, ACCEPT_LABEL, extractFile } from '@/lib/extract';
 import { ParserSelect, useParserMode } from '@/components/parser-select';
+import { FigureToggle, useReadFigures } from '@/components/figure-toggle';
+import { addFigures, canReadFigures } from '@/lib/figures';
 
 interface Props {
   courseId: string;
@@ -56,6 +58,7 @@ function Draft({ courseId, lectureNumber, kind, kinds, placeholder, onSaved, sto
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const parser = useParserMode();
+  const figures = useReadFigures();
 
   useEffect(() => {
     try {
@@ -88,13 +91,23 @@ function Draft({ courseId, lectureNumber, kind, kinds, placeholder, onSaved, sto
     if (!f || file.busy) return;
     setFile({ busy: true, message: `Reading ${f.name}…` });
     try {
-      const { text, warnings } = await extractFile(f, message => setFile({ busy: true, message }), parser.mode);
+      const progress = (message: string) => setFile({ busy: true, message });
+      const extracted = await extractFile(f, progress, parser.mode);
+      let { text } = extracted;
+      const warnings = [...extracted.warnings];
+      let figureNote = '';
+      if (figures.on && canReadFigures(f.name)) {
+        const r = await addFigures(f, text, courseId, progress);
+        text = r.text;
+        warnings.push(...r.warnings);
+        if (r.pictures) figureNote = ` ${r.figures} diagram${r.figures === 1 ? '' : 's'} and image${r.figures === 1 ? '' : 's'} found on ${r.pictures} page${r.pictures === 1 ? '' : 's'} and added to the text.`;
+      }
       if (text.replace(/\[(Page|Slide) \d+\]/g, '').trim().length < 20) throw new Error(`No readable text found in ${f.name}.`);
       // Appending lets several files (e.g. part 1 and part 2 of a lecture) go into one material.
       setContent(c => (c.trim() ? `${c.trim()}\n\n${text}` : text));
       setTitle(t => t || f.name.replace(/\.[a-z0-9]+$/i, ''));
       setStatus({ type: 'idle' });
-      setFile({ busy: false, message: `Loaded ${f.name}. Check the text below, then Save.`, warnings });
+      setFile({ busy: false, message: `Loaded ${f.name}.${figureNote} Check the text below, then Save.`, warnings });
     } catch (e) {
       setFile({ busy: false, error: e instanceof Error ? e.message : `Could not read ${f.name}` });
     } finally {
@@ -122,6 +135,7 @@ function Draft({ courseId, lectureNumber, kind, kinds, placeholder, onSaved, sto
           {file.busy ? 'Reading…' : 'Upload file'}
         </Button>
         <ParserSelect {...parser} disabled={file.busy} />
+        <FigureToggle {...figures} disabled={file.busy} />
         <span className="min-w-0 flex-1">{file.busy ? file.message : `${ACCEPT_LABEL} — or drop it on the box, or paste / type below`}</span>
       </div>
       {!file.busy && file.message && <p className="text-xs text-emerald-600 dark:text-emerald-400">{file.message}</p>}

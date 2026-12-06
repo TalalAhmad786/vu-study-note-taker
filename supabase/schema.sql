@@ -87,7 +87,7 @@ create table if not exists usage_log (
   id                 uuid primary key default gen_random_uuid(),
   user_id            uuid not null references auth.users(id) on delete cascade,
   course_id          uuid references courses(id) on delete set null,
-  operation          text not null,     -- 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed' | 'topics' | 'assignment'
+  operation          text not null,     -- 'notes' | 'ask' | 'quiz' | 'grade' | 'revision' | 'embed' | 'topics' | 'assignment' | 'diagrams'
   model              text not null,
   input_tokens       int not null default 0,
   output_tokens      int not null default 0,

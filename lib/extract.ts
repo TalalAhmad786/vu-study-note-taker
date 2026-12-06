@@ -5,7 +5,9 @@
 //
 //   .pdf               pdf.js text layer, rebuilt into lines; pages with no text layer are OCR'd
 //   .docx              mammoth → HTML → markdown-ish text (keeps headings, lists, tables)
-//   .pptx              slide text + speaker notes, one [Slide N] block per slide
+//   .pptx / .ppsx      slide text + speaker notes, one [Slide N] block per slide
+//   .ppt / .pps / .doc PowerPoint/Word 97-2003: converted to PDF by the parser service (LibreOffice),
+//                      then read like a PDF (also used when a ".pptx" is really an old binary file)
 //   .srt / .vtt        subtitle cues → paragraphs (YouTube auto-captions de-duplicated)
 //   .txt / .md         as-is
 //   .png / .jpg / .webp  OCR (tesseract.js)
@@ -30,17 +32,59 @@ export interface Extracted {
   warnings: string[];
 }
 
-export const ACCEPT = '.pdf,.docx,.pptx,.txt,.md,.srt,.vtt,.png,.jpg,.jpeg,.webp';
-export const ACCEPT_LABEL = 'PDF, Word, PowerPoint, TXT, subtitles (SRT/VTT) or an image';
+export const ACCEPT = '.pdf,.docx,.doc,.pptx,.ppsx,.ppt,.pps,.pot,.potx,.txt,.md,.srt,.vtt,.png,.jpg,.jpeg,.webp';
+export const ACCEPT_LABEL = 'PDF, Word, PowerPoint (incl. old .ppt/.pps), TXT, subtitles (SRT/VTT) or an image';
 
-const ext = (name: string) => name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
+export const ext = (name: string) => name.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1] ?? '';
+export const SLIDE_EXTS = new Set(['ppt', 'pps', 'pot', 'pptx', 'ppsx', 'potx']);
+const OFFICE_EXTS = new Set([...SLIDE_EXTS, 'doc', 'docx']);
+
+// Office 97-2003 files (.ppt, .pps, .doc) are OLE compound documents; files are sometimes renamed
+// to .pptx/.docx without being converted, so the first bytes decide, not the name.
+async function isLegacyOffice(file: File) {
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  return [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((b, i) => head[i] === b);
+}
+
+// The parser service converts an Office file to PDF with LibreOffice. Cached per file, because
+// diagram reading renders the same PDF after the text has been read from it.
+const pdfCache = new WeakMap<File, Promise<File>>();
+export function officeToPdf(file: File): Promise<File> {
+  let job = pdfCache.get(file);
+  if (!job) {
+    job = (async () => {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await fetch('/api/office-pdf', { method: 'POST', body: form });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `Could not convert ${file.name}`);
+      return new File([await res.blob()], file.name.replace(/\.[a-z0-9]+$/i, '') + '.pdf', { type: 'application/pdf' });
+    })();
+    job.catch(() => pdfCache.delete(file));
+    pdfCache.set(file, job);
+  }
+  return job;
+}
+export const canConvertToPdf = (name: string) => OFFICE_EXTS.has(ext(name));
+
+async function extractLegacy(file: File, onProgress: Progress): Promise<Extracted> {
+  onProgress(`Converting ${file.name} (old Office format)…`);
+  const pdf = await officeToPdf(file);
+  const { text, warnings } = await extractPdf(pdf, onProgress);
+  // Slides read better as [Slide N] than [Page N]; notes cite them that way.
+  return { text: SLIDE_EXTS.has(ext(file.name)) ? text.replace(/^\[Page (\d+)\]$/gm, '[Slide $1]') : text, warnings };
+}
 
 export async function extractFile(file: File, onProgress: Progress = () => {}, mode: ParserMode = 'quick'): Promise<Extracted> {
+  if (OFFICE_EXTS.has(ext(file.name)) && (['ppt', 'pps', 'pot', 'doc'].includes(ext(file.name)) || await isLegacyOffice(file))) {
+    return extractLegacy(file, onProgress);
+  }
   if (mode !== 'quick' && doclingCanRead(file.name)) return extractDocling(file, mode === 'docling-math', onProgress);
   switch (ext(file.name)) {
     case 'pdf': return extractPdf(file, onProgress);
     case 'docx': return { text: await extractDocx(file), warnings: [] };
-    case 'pptx': return { text: await extractPptx(file), warnings: [] };
+    case 'pptx':
+    case 'ppsx':
+    case 'potx': return { text: await extractPptx(file), warnings: [] };
     case 'srt':
     case 'vtt': return { text: subtitlesToText(await file.text()), warnings: [] };
     case 'txt':
@@ -52,9 +96,6 @@ export async function extractFile(file: File, onProgress: Progress = () => {}, m
       const text = await ocr([file], onProgress);
       return { text: text[0], warnings: ['Text came from OCR — check names, numbers and code carefully.'] };
     }
-    case 'doc':
-    case 'ppt':
-      throw new Error(`Old .${ext(file.name)} files can't be read in the browser. Save it as .${ext(file.name)}x or PDF and upload that.`);
     default:
       throw new Error(`Unsupported file type. Upload ${ACCEPT_LABEL}.`);
   }
@@ -90,7 +131,7 @@ async function extractDocling(file: File, formulas: boolean, onProgress: Progres
 
 const MIN_PAGE_CHARS = 25;   // below this a page is treated as scanned
 
-async function loadPdfjs() {
+export async function loadPdfjs() {
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
   return pdfjs;

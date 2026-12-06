@@ -3,9 +3,11 @@ FROM python:3.12-slim-bookworm
 
 COPY --from=ghcr.io/astral-sh/uv:0.13.1 /uv /usr/local/bin/uv
 
-# OpenCV (used by Docling's layout and OCR models) needs these shared libraries.
+# OpenCV (used by Docling's layout and OCR models) needs these shared libraries. LibreOffice turns
+# old PowerPoint/Word files (.ppt, .pps, .doc) into PDF, and renders slides for diagram reading.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 \
+    libreoffice-impress libreoffice-writer fonts-dejavu fonts-liberation \
  && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv
